@@ -2,13 +2,15 @@
 
 Chat financeiro com a assistente virtual **Mia**, para consultar contas, saldos e transações e entender gastos em linguagem simples.
 
+### [▶ Acesse a aplicação online](https://mia-money-companion.lovable.app)
+
 > **Demonstração · Dados fictícios.** Esta versão usa apenas uma amostra local simulada e respostas calculadas no navegador. Ela **não** se conecta a bancos, à Plaid, à Pluggy nem a um modelo de IA em tempo real. A integração bancária é uma evolução futura, descrita em [Próximas evoluções](#próximas-evoluções).
 
 | | |
 | --- | --- |
 | **Autora** | Marcela Perillo |
 | **Contexto** | Projeto DIO: demonstração educacional de Inteligência Artificial, MCP e APIs financeiras |
-| **Aplicação publicada** | _adicionar o link aqui após a publicação_ |
+| **Aplicação publicada** | <https://mia-money-companion.lovable.app> |
 | **Etapa atual** | Etapa 1: dados locais fictícios e respostas simuladas |
 
 ## Sumário
