@@ -150,6 +150,16 @@ export function largestExpense(txs: Transaction[]): Transaction | null {
   return best;
 }
 
+/** Menor gasto confirmado (transferências internas não contam). */
+export function smallestExpense(txs: Transaction[]): Transaction | null {
+  let best: Transaction | null = null;
+  for (const t of txs) {
+    if (!isSpending(t) || t.pending) continue;
+    if (!best || t.amount < best.amount) best = t;
+  }
+  return best;
+}
+
 export interface SpendingInsights {
   topCategory: CategorySummary | null;
   mostFrequent: CategorySummary | null;

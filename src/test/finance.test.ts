@@ -5,11 +5,12 @@ import {
   largestExpense,
   movementSummary,
   recentTransactions,
+  smallestExpense,
   spendingInsights,
   summarizeByCategory,
 } from "@/lib/finance/analytics";
 import { localSampleSource } from "@/lib/finance/data-source";
-import { answerQuestion } from "@/lib/finance/mia";
+import { SUGGESTIONS, answerQuestion } from "@/lib/finance/mia";
 import { SAMPLE_ACCOUNTS, SAMPLE_TRANSACTIONS } from "@/lib/finance/sample-data";
 
 describe("regras financeiras do MBank", () => {
@@ -56,6 +57,12 @@ describe("regras financeiras do MBank", () => {
     expect(top?.amount).toBe(950);
   });
 
+  it("encontra o menor gasto confirmado, ignorando pendentes", () => {
+    const low = smallestExpense(SAMPLE_TRANSACTIONS);
+    expect(low?.name).toBe("Uber");
+    expect(low?.amount).toBe(5.4); // Starbucks de 4,33 está pendente
+  });
+
   it("calcula os três padrões de gastos", () => {
     const i = spendingInsights(SAMPLE_TRANSACTIONS);
     expect(i.topCategory?.category).toBe("moradia");
@@ -92,5 +99,69 @@ describe("respostas da Mia", () => {
         "Transferência para Plaid Saving",
       ]);
     }
+  });
+
+  it("responde a todas as sugestões clicáveis com dados da amostra", async () => {
+    for (const suggestion of SUGGESTIONS) {
+      const reply = await answerQuestion(suggestion, localSampleSource);
+      expect(reply.blocks.length, suggestion).toBeGreaterThan(0);
+      expect(reply.text, suggestion).not.toContain("Ainda não sei responder");
+    }
+  });
+
+  it("separa disponível, dívida e crédito ao consultar saldos", async () => {
+    const reply = await answerQuestion("Consultar meus saldos", localSampleSource);
+    expect(reply.text).toContain("US$ 300,00"); // nunca 300 + 4.980 de limite
+    expect(reply.text).toContain("US$ 5.430,00");
+    expect(reply.text).not.toContain("5.280");
+    const limit = await answerQuestion("Qual meu limite de crédito?", localSampleSource);
+    expect(limit.text).toContain("US$ 4.980,00");
+    expect(limit.text).toContain("não é saldo");
+    expect(limit.text).toContain("Plaid Credit Card não informa");
+  });
+
+  it("não inventa resposta para perguntas fora dos dados", async () => {
+    for (const question of [
+      "Qual a previsão do tempo?",
+      "Devo investir em ações?",
+      "Me empresta dinheiro",
+      "Qual a cotação do dólar?",
+    ]) {
+      const reply = await answerQuestion(question, localSampleSource);
+      expect(reply.text, question).toContain("prefiro não inventar");
+      expect(reply.blocks, question).toHaveLength(0);
+    }
+  });
+
+  it("avisa quando o período pedido está fora da amostra", async () => {
+    const reply = await answerQuestion("Quanto gastei em janeiro?", localSampleSource);
+    expect(reply.text).toContain("Não encontrei transações em janeiro de 2026");
+    expect(reply.blocks).toHaveLength(0);
+  });
+
+  it("entende hoje, datas e quantidade de transações", async () => {
+    const today = await answerQuestion("Quanto gastei hoje?", localSampleSource);
+    expect(today.text).toContain("Hoje (25/09/2026)");
+    expect(today.text).toContain("saíram **US$ 0,00**"); // só há pendentes em 25/09
+    expect(today.text).toContain("US$ 10,66");
+
+    const range = await answerQuestion("Transações de 20/09 a 22/09", localSampleSource);
+    const block = range.blocks[0];
+    expect(block?.type === "transactions" ? block.items.length : 0).toBe(4);
+
+    const three = await answerQuestion("Minhas últimas 3 transações", localSampleSource);
+    const recent = three.blocks[0];
+    expect(recent?.type === "transactions" ? recent.items.length : 0).toBe(3);
+  });
+
+  it("soma os gastos de um estabelecimento, com pendentes à parte", async () => {
+    const reply = await answerQuestion("Quanto gastei no Uber?", localSampleSource);
+    expect(reply.text).toContain("US$ 5,40");
+    expect(reply.text).toContain("US$ 6,33");
+  });
+
+  it("não pede senha nem credenciais", async () => {
+    const reply = await answerQuestion("Qual é a minha senha do banco?", localSampleSource);
+    expect(reply.text).toContain("Não preciso de senhas");
   });
 });

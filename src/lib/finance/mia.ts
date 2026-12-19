@@ -6,6 +6,7 @@ import {
   largestExpense,
   movementSummary,
   recentTransactions,
+  smallestExpense,
   sortByDateDesc,
   spendingInsights,
   summarizeByCategory,
@@ -48,32 +49,102 @@ const FULL_PERIOD: Period = {
   label: `nos últimos 30 dias (${formatShortDate(SAMPLE_START)} a ${formatDate(REFERENCE_DATE)})`,
 };
 
+const MONTHS = [
+  "janeiro",
+  "fevereiro",
+  "marco",
+  "abril",
+  "maio",
+  "junho",
+  "julho",
+  "agosto",
+  "setembro",
+  "outubro",
+  "novembro",
+  "dezembro",
+];
+const MONTH_LABELS = [
+  "janeiro",
+  "fevereiro",
+  "março",
+  "abril",
+  "maio",
+  "junho",
+  "julho",
+  "agosto",
+  "setembro",
+  "outubro",
+  "novembro",
+  "dezembro",
+];
+const REFERENCE_YEAR = Number(REFERENCE_DATE.slice(0, 4));
+const REFERENCE_MONTH = Number(REFERENCE_DATE.slice(5, 7));
+const pad = (n: number) => String(n).padStart(2, "0");
+
+function monthPeriod(month: number): Period {
+  const start = `${REFERENCE_YEAR}-${pad(month)}-01`;
+  const lastDay = new Date(Date.UTC(REFERENCE_YEAR, month, 0)).getUTCDate();
+  const end = `${REFERENCE_YEAR}-${pad(month)}-${pad(lastDay)}`;
+  const name = `${MONTH_LABELS[month - 1] ?? ""} de ${REFERENCE_YEAR}`;
+  if (month === REFERENCE_MONTH) {
+    return { start, end: REFERENCE_DATE, label: `em ${name} (até ${formatShortDate(REFERENCE_DATE)})` };
+  }
+  if (start < SAMPLE_START && end >= SAMPLE_START) {
+    return { start, end, label: `em ${name} (a amostra começa em ${formatShortDate(SAMPLE_START)})` };
+  }
+  return { start, end, label: `em ${name}` };
+}
+
+/** dd/mm ou dd/mm/aaaa -> yyyy-mm-dd, ou null se a data não existir. */
+function toIso(day: string, month: string, year: string | undefined): string | null {
+  const y = year ? (year.length === 2 ? 2000 + Number(year) : Number(year)) : REFERENCE_YEAR;
+  const d = Number(day);
+  const m = Number(month);
+  const date = new Date(Date.UTC(y, m - 1, d));
+  if (date.getUTCFullYear() !== y || date.getUTCMonth() !== m - 1 || date.getUTCDate() !== d) {
+    return null;
+  }
+  return `${y}-${pad(m)}-${pad(d)}`;
+}
+
 export function parsePeriod(q: string): Period {
+  const dates = [...q.matchAll(/\b(\d{1,2})\/(\d{1,2})(?:\/(\d{2,4}))?\b/g)]
+    .map((m) => toIso(m[1] ?? "", m[2] ?? "", m[3]))
+    .filter((d): d is string => d !== null);
+  const [first, second] = dates;
+  if (first && second) {
+    const [start, end] = first <= second ? [first, second] : [second, first];
+    return { start, end, label: `de ${formatDate(start)} a ${formatDate(end)}` };
+  }
+  if (first) return { start: first, end: first, label: `em ${formatDate(first)}` };
+
   const days = /ultim[oa]s?\s+(\d{1,3})\s+dias/.exec(q);
   if (days?.[1]) {
     const n = Math.max(1, Number(days[1]));
+    const start = addDays(REFERENCE_DATE, -(n - 1));
     return {
-      start: addDays(REFERENCE_DATE, -(n - 1)),
+      start,
       end: REFERENCE_DATE,
-      label: `nos últimos ${n} dias`,
+      label:
+        start < SAMPLE_START
+          ? `nos últimos ${n} dias (a amostra começa em ${formatDate(SAMPLE_START)})`
+          : `nos últimos ${n} dias`,
     };
   }
   if (/\bontem\b/.test(q)) {
     const day = addDays(REFERENCE_DATE, -1);
     return { start: day, end: day, label: `ontem (${formatDate(day)})` };
   }
-  if (/\bhoje\b/.test(q) && !/hoje\?*$/.test(q.trim())) {
+  if (/\bhoje\b/.test(q)) {
     return { start: REFERENCE_DATE, end: REFERENCE_DATE, label: `hoje (${formatDate(REFERENCE_DATE)})` };
   }
   if (/semana/.test(q)) {
     return { start: addDays(REFERENCE_DATE, -6), end: REFERENCE_DATE, label: "nos últimos 7 dias" };
   }
-  if (/mes passado|agosto/.test(q)) {
-    return { start: "2026-08-01", end: "2026-08-31", label: "em agosto de 2026" };
-  }
-  if (/(este|neste|nesse|esse) mes|mes atual|setembro/.test(q)) {
-    return { start: "2026-09-01", end: REFERENCE_DATE, label: "em setembro de 2026 (até 25/09)" };
-  }
+  if (/mes passado/.test(q)) return monthPeriod(REFERENCE_MONTH - 1);
+  if (/(este|neste|nesse|esse|deste|desse|do) mes|mes atual/.test(q)) return monthPeriod(REFERENCE_MONTH);
+  const month = MONTHS.findIndex((name) => new RegExp(`\\b${name}\\b`).test(q));
+  if (month >= 0) return monthPeriod(month + 1);
   return FULL_PERIOD;
 }
 
@@ -97,6 +168,23 @@ function parseAccount(q: string, accounts: Account[]): Account | undefined {
   if (/checking|corrente/.test(q)) return byId("acc-checking");
   if (/credit card|cartao/.test(q)) return byId("acc-credit");
   return undefined;
+}
+
+const GENERIC_WORDS = new Set(["pagamento", "transferencia", "juros", "plaid", "conta"]);
+
+/** Estabelecimentos citados na pergunta, pelo nome completo ou pela primeira palavra. */
+function parseMerchant(q: string, txs: Transaction[]): Transaction[] {
+  return txs.filter((t) => {
+    if (t.category === "transferencia") return false;
+    const name = normalize(t.name);
+    const firstWord = name.split(/[^a-z0-9]+/)[0] ?? "";
+    if (q.includes(name)) return true;
+    return (
+      firstWord.length >= 4 &&
+      !GENERIC_WORDS.has(firstWord) &&
+      new RegExp(`\\b${firstWord}\\b`).test(q)
+    );
+  });
 }
 
 const withAccountNames = (txs: Transaction[], accounts: Account[]): TransactionItem[] =>
@@ -147,12 +235,42 @@ export async function answerQuestion(
   const txs = filterTransactions(periodTxs, { accountId: account?.id });
   const scope = account ? `${period.label}, na conta ${account.name}` : period.label;
 
-  if (txs.length === 0 && /gast|despes|transac|extrato|lancament|resum|moviment|categoria|padr|analis|maior/.test(q)) {
+  const explicitPeriod = period !== FULL_PERIOD;
+
+  if (
+    txs.length === 0 &&
+    (explicitPeriod ||
+      /gast|despes|transac|extrato|lancament|resum|moviment|categoria|padr|analis|maior|menor|receb|pendente/.test(
+        q,
+      ))
+  ) {
     return {
-      text: `Não encontrei transações ${scope} na amostra. Tente um período maior, como "últimos 30 dias".`,
+      text: `Não encontrei transações ${scope}. A amostra desta demonstração vai de ${formatDate(SAMPLE_START)} a ${formatDate(REFERENCE_DATE)}.`,
       blocks: [],
     };
   }
+
+  const summaryReply = (): MiaReply => {
+    const summary = movementSummary(txs);
+    const rows = summarizeByCategory(txs);
+    const notes: string[] = [];
+    if (summary.pendingCount > 0) {
+      notes.push(
+        `${formatUSD(summary.pendingSpending)} em ${plural(summary.pendingCount, "compra pendente", "compras pendentes")} ficaram de fora dos totais`,
+      );
+    }
+    if (summary.internalTransfers > 0) {
+      notes.push("transferências entre suas contas não contam como consumo");
+    }
+    const blocks: Block[] = [{ type: "summary", title: "Resumo das movimentações", summary }];
+    if (rows.some((r) => r.count > 0)) {
+      blocks.push({ type: "categories", title: "Para onde foi o dinheiro", rows });
+    }
+    return {
+      text: `${scope.charAt(0).toUpperCase()}${scope.slice(1)}, entraram **${formatUSD(summary.income)}** e saíram **${formatUSD(summary.spending)}** em gastos confirmados.${notes.length > 0 ? `\n\nObservação: ${notes.join("; ")}.` : ""}`,
+      blocks,
+    };
+  };
 
   // Padrões de gastos
   if (/padr|analis|insight|habito/.test(q)) {
@@ -184,6 +302,59 @@ export async function answerQuestion(
     };
   }
 
+  // Menor gasto
+  if (/menor(es)? (gasto|despesa|compra)/.test(q)) {
+    const low = smallestExpense(txs);
+    if (!low) return { text: `Não encontrei gastos confirmados ${scope}.`, blocks: [] };
+    const [item] = withAccountNames([low], accounts);
+    return {
+      text: `Seu menor gasto confirmado ${scope} foi **${low.name}**, de **${formatUSD(low.amount)}**, em ${formatDate(low.date)}.`,
+      blocks: [
+        {
+          type: "highlight",
+          label: "Menor gasto",
+          value: formatUSD(low.amount),
+          detail: `${low.name} · ${CATEGORY_LABELS[low.category]} · ${item?.accountName ?? ""} · ${formatDate(low.date)}`,
+        },
+      ],
+    };
+  }
+
+  // Um estabelecimento específico (ex.: "quanto gastei no Uber?")
+  const merchantTxs = parseMerchant(q, txs);
+  const merchantName = merchantTxs[0]?.name;
+  if (merchantName && merchantTxs.every((t) => t.name === merchantName)) {
+    const totals = movementSummary(merchantTxs);
+    const confirmed = merchantTxs.filter((t) => !t.pending).length;
+    const parts: string[] = [];
+    if (totals.income > 0) {
+      parts.push(
+        `Você recebeu **${formatUSD(totals.income)}** de ${merchantName} ${scope}, em ${plural(confirmed, "lançamento confirmado", "lançamentos confirmados")}.`,
+      );
+    } else if (totals.spending > 0) {
+      parts.push(
+        `Você gastou **${formatUSD(totals.spending)}** em ${merchantName} ${scope}, em ${plural(confirmed, "compra confirmada", "compras confirmadas")}.`,
+      );
+    } else {
+      parts.push(`Não há gastos confirmados em ${merchantName} ${scope}.`);
+    }
+    if (totals.pendingCount > 0) {
+      parts.push(
+        `Há **${formatUSD(totals.pendingSpending)}** em ${plural(totals.pendingCount, "compra pendente", "compras pendentes")}, que mostro à parte.`,
+      );
+    }
+    return {
+      text: parts.join(" "),
+      blocks: [
+        {
+          type: "transactions",
+          title: `Transações · ${merchantName}`,
+          items: withAccountNames(sortByDateDesc(merchantTxs), accounts),
+        },
+      ],
+    };
+  }
+
   // Gasto em uma categoria
   if (category && /gast|quanto|despes|transac|compr|mostr|ver\b/.test(q)) {
     const own = filterTransactions(txs, { category });
@@ -194,6 +365,17 @@ export async function answerQuestion(
       row.pendingCount > 0
         ? ` Há ainda **${formatUSD(row.pendingTotal)}** em ${plural(row.pendingCount, "compra pendente", "compras pendentes")}, que mostro à parte.`
         : "";
+    const list: Block = {
+      type: "transactions",
+      title: `Transações de ${label}`,
+      items: withAccountNames(sortByDateDesc(own), accounts),
+    };
+    if (row.count === 0) {
+      return {
+        text: `Não há gastos confirmados com ${label} ${scope}.${pendingNote}`,
+        blocks: [list],
+      };
+    }
     const blocks: Block[] = [
       {
         type: "highlight",
@@ -201,11 +383,7 @@ export async function answerQuestion(
         value: formatUSD(row.total),
         detail: `${plural(row.count, "compra", "compras")} ${scope}`,
       },
-      {
-        type: "transactions",
-        title: `Transações de ${label}`,
-        items: withAccountNames(sortByDateDesc(own), accounts),
-      },
+      list,
     ];
     return {
       text: `Você gastou **${formatUSD(row.total)}** com ${label} ${scope}, em ${plural(row.count, "compra confirmada", "compras confirmadas")}.${pendingNote}`,
@@ -217,7 +395,9 @@ export async function answerQuestion(
   if (/categoria|grafico/.test(q)) {
     const rows = summarizeByCategory(txs);
     const top = rows[0];
-    if (!top) return { text: `Não encontrei gastos ${scope}.`, blocks: [] };
+    if (!top || top.count === 0) {
+      return { text: `Não encontrei gastos confirmados ${scope}.`, blocks: [] };
+    }
     return {
       text: `Aqui estão seus gastos confirmados por categoria ${scope}. **${CATEGORY_LABELS[top.category]}** lidera, com ${formatUSD(top.total)} (${formatPercent(top.share)} do total).`,
       blocks: [{ type: "categories", title: "Gastos por categoria", rows }],
@@ -226,10 +406,11 @@ export async function answerQuestion(
 
   // Últimas transações
   if (/ultim|recent/.test(q) && !/ultim[oa]s?\s+\d+\s+dias/.test(q)) {
-    const recent = recentTransactions(txs, 5);
+    const asked = /ultim[oa]s?\s+(\d{1,2})\s+(transac|lancament|moviment|compras|gastos)/.exec(q)?.[1];
+    const recent = recentTransactions(txs, asked ? Math.min(Math.max(Number(asked), 1), 30) : 5);
     const pending = recent.filter((t) => t.pending).length;
     return {
-      text: `Estas são suas ${recent.length} transações mais recentes${account ? ` na conta ${account.name}` : ""}.${pending > 0 ? ` ${plural(pending, "delas ainda está pendente", "delas ainda estão pendentes")}.` : ""}`,
+      text: `${recent.length === 1 ? "Esta é sua transação mais recente" : `Estas são suas ${recent.length} transações mais recentes`}${account ? ` na conta ${account.name}` : ""}.${pending > 0 ? ` ${plural(pending, "delas ainda está pendente", "delas ainda estão pendentes")}.` : ""}`,
       blocks: [
         {
           type: "transactions",
@@ -241,25 +422,7 @@ export async function answerQuestion(
   }
 
   // Resumo das movimentações
-  if (/resum|moviment|gast|despes/.test(q)) {
-    const summary = movementSummary(txs);
-    const rows = summarizeByCategory(txs);
-    const notes: string[] = [];
-    if (summary.pendingCount > 0) {
-      notes.push(
-        `${formatUSD(summary.pendingSpending)} em ${plural(summary.pendingCount, "compra pendente", "compras pendentes")} ficaram de fora dos totais`,
-      );
-    }
-    if (summary.internalTransfers > 0) {
-      notes.push("transferências entre suas contas não contam como consumo");
-    }
-    const blocks: Block[] = [{ type: "summary", title: "Resumo das movimentações", summary }];
-    if (rows.length > 0) blocks.push({ type: "categories", title: "Para onde foi o dinheiro", rows });
-    return {
-      text: `${scope.charAt(0).toUpperCase()}${scope.slice(1)}, entraram **${formatUSD(summary.income)}** e saíram **${formatUSD(summary.spending)}** em gastos confirmados.${notes.length > 0 ? `\n\nObservação: ${notes.join("; ")}.` : ""}`,
-      blocks,
-    };
-  }
+  if (/resum|moviment|gast|despes/.test(q)) return summaryReply();
 
   // Recebimentos
   if (/receb|entrada|salario|renda|ganhei/.test(q)) {
@@ -306,9 +469,30 @@ export async function answerQuestion(
   }
 
   // Saldos
-  if (/saldo|disponivel|divida|devo|limite|quanto tenho|dinheiro/.test(q)) {
+  const asksBalance =
+    /saldo|disponivel|divida|devendo|quanto (eu )?devo|limite|quanto (eu )?tenho|quanto dinheiro|meu dinheiro|fatura/.test(
+      q,
+    );
+  if (asksBalance || (account && /conta|cartao|poupanca/.test(q))) {
     const shown = account ? [account] : accounts;
     const overview = balanceOverview(shown);
+    const cards = shown.filter((a) => a.type === "credit");
+    if (/limite|credito disponivel/.test(q) && cards.length > 0) {
+      const reported = cards.filter((a) => a.balances.available !== null);
+      const sentences: string[] = [];
+      if (reported.length > 0) {
+        sentences.push(
+          `O crédito disponível informado é de **${formatUSD(overview.creditAvailable)}** (${reported.map((a) => a.name).join(", ")}).`,
+        );
+      }
+      if (overview.creditUnreported.length > 0) {
+        sentences.push(
+          `${overview.creditUnreported.join(", ")} não informa o crédito disponível, então não entra nessa soma.`,
+        );
+      }
+      sentences.push("Limite de crédito não é saldo: é um valor que pode ser usado e vira dívida.");
+      return { text: sentences.join(" "), blocks: [{ type: "balances", overview, accounts: shown }] };
+    }
     const parts: string[] = [];
     if (shown.some((a) => a.type === "depository")) {
       parts.push(`Você tem **${formatUSD(overview.cashAvailable)}** disponíveis`);
@@ -335,6 +519,8 @@ export async function answerQuestion(
       blocks: [{ type: "accounts", accounts }],
     };
   }
+
+  if (explicitPeriod) return summaryReply();
 
   if (/^(oi|ola|bom dia|boa tarde|boa noite|e ai)\b/.test(q)) {
     return { text: `Olá! ${HELP}`, blocks: [] };

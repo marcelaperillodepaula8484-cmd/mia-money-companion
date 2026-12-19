@@ -36,12 +36,12 @@ function MiaMessage({
   onRetry?: (text: string) => void;
 }) {
   return (
-    <div className="flex animate-in items-start gap-3 duration-300 fade-in slide-in-from-bottom-2">
-      <MiaAvatar className="mt-0.5" />
-      <div className="min-w-0 flex-1 space-y-3">
+    <div className="animate-in space-y-3 duration-300 fade-in slide-in-from-bottom-2">
+      <div className="flex items-start gap-3">
+        <MiaAvatar className="mt-0.5" />
         <div
           className={cn(
-            "inline-block max-w-full rounded-2xl rounded-tl-md border bg-card px-4 py-3 text-[15px] leading-relaxed shadow-soft",
+            "min-w-0 rounded-2xl rounded-tl-md border bg-card px-4 py-3 text-[15px] leading-relaxed shadow-soft",
             message.retry && "border-destructive/30",
           )}
         >
@@ -57,10 +57,14 @@ function MiaMessage({
             </button>
           )}
         </div>
-        {message.blocks.map((block, i) => (
-          <BlockView key={i} block={block} />
-        ))}
       </div>
+      {message.blocks.length > 0 && (
+        <div className="space-y-3 sm:pl-11">
+          {message.blocks.map((block, i) => (
+            <BlockView key={i} block={block} />
+          ))}
+        </div>
+      )}
     </div>
   );
 }
@@ -99,6 +103,7 @@ export function Chat() {
   const [draft, setDraft] = useState("");
   const [menuOpen, setMenuOpen] = useState(false);
   const endRef = useRef<HTMLDivElement>(null);
+  const scrollRef = useRef<HTMLElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
 
   const active = conversations.find((c) => c.id === activeId);
@@ -107,6 +112,11 @@ export function Chat() {
   const busy = thinkingIn !== null;
 
   useEffect(() => {
+    if (messages.length === 0) {
+      // conversa nova: a saudação fica no topo, visível
+      if (scrollRef.current) scrollRef.current.scrollTop = 0;
+      return;
+    }
     endRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
   }, [messages.length, thinking, activeId]);
 
@@ -194,7 +204,7 @@ export function Chat() {
 
       <div className="flex min-w-0 flex-1 flex-col">
         <header className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 border-b bg-card/80 px-4 py-3 backdrop-blur-md sm:px-6">
-          <div className="flex min-w-0 items-center gap-3">
+          <div className="flex min-w-0 items-center gap-2 sm:gap-3">
             <button
               type="button"
               onClick={() => setMenuOpen(true)}
@@ -206,7 +216,7 @@ export function Chat() {
             <MonogramMark className="size-8 rounded-lg md:hidden" />
             <div className="min-w-0">
               <h1 className="truncate font-display text-base leading-tight font-semibold">
-                <span className="md:hidden">MBank</span>
+                <span className="max-[399px]:sr-only md:hidden">MBank</span>
                 <span className="hidden md:inline">Mia · Assistente financeira</span>
               </h1>
               <p className="hidden truncate text-xs text-muted-foreground md:block">
@@ -217,7 +227,7 @@ export function Chat() {
           <DemoBadge />
         </header>
 
-        <main className="min-h-0 flex-1 overflow-y-auto">
+        <main ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto">
           <div className="mx-auto flex min-h-full w-full max-w-3xl flex-col gap-5 px-4 py-6 sm:px-6">
             {empty ? (
               <div className="flex flex-1 flex-col justify-center py-6">

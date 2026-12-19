@@ -23,8 +23,8 @@ function Panel({ title, tag, children }: { title?: string; tag?: string; childre
   return (
     <section className="rounded-2xl border bg-card p-4 shadow-soft sm:p-5">
       {title && (
-        <header className="mb-3 flex items-center justify-between gap-3">
-          <h3 className="min-w-0 truncate font-display text-[15px] font-semibold">{title}</h3>
+        <header className="mb-3 flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+          <h3 className="min-w-0 font-display text-[15px] font-semibold">{title}</h3>
           {tag && (
             <span className="shrink-0 rounded-full bg-muted px-2 py-0.5 text-[11px] text-muted-foreground">
               {tag}
@@ -198,8 +198,8 @@ function TransactionRow({ item }: { item: TransactionItem }) {
           <Icon className="size-4" />
         </span>
         <div className="min-w-0">
-          <p className="truncate text-sm font-medium">{item.name}</p>
-          <p className="truncate text-xs text-muted-foreground">
+          <p className="text-sm font-medium sm:truncate">{item.name}</p>
+          <p className="text-xs text-muted-foreground sm:truncate">
             {formatDate(item.date)} · {CATEGORY_LABELS[item.category]} · {item.accountName}
           </p>
         </div>
