@@ -28,3 +28,8 @@ use the editor.
   own key and store it in Secrets.
 - **Secrets.** Lovable manages them. Do not put secret values in the repo.
 <!-- LOVABLE:END -->
+
+## Project rules
+
+- Financial data is read only through the `FinanceDataSource` interface in `src/lib/finance/data-source.ts` (methods mirror Plaid `/accounts/get` and `/transactions/get`); UI and Mia never import the sample data directly. Why: a server-backed Plaid Sandbox source can replace the local sample without touching the chat.
+- All figures Mia shows come from pure functions in `src/lib/finance/analytics.ts`, covered by `src/test/finance.test.ts`. Why: answers must be calculated from records, never written by hand.
